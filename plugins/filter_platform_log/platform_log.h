@@ -14,8 +14,12 @@
 #define PLATFORM_LOG_FQDN_KEY1_LEN     21
 #define PLATFORM_LOG_FQDN_KEY2         "authority"
 #define PLATFORM_LOG_FQDN_KEY2_LEN     9
+#define PLATFORM_LOG_FQDN_KEY3         "fqdn"
+#define PLATFORM_LOG_FQDN_KEY3_LEN     4
 #define PLATFORM_LOG_HTTP_CODE_KEY     "response_code"
 #define PLATFORM_LOG_HTTP_CODE_KEY_LEN 13
+#define PLATFORM_LOG_HTTP_CODE_KEY2    "status"
+#define PLATFORM_LOG_HTTP_CODE_KEY2_LEN 6
 #define PLATFORM_LOG_ENVOY_KEY         "envoy"
 #define PLATFORM_LOG_ENVOY_KEY_LEN     5
 #define PLATFORM_LOG_EVENT_KEY         "event"

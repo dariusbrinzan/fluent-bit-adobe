@@ -794,7 +794,12 @@ static inline int extract_fqdn(msgpack_object *log,
         return ret;
     }
     flb_plg_debug(ctx->ins, "(extract_fqdn) trying secondary key");
-    return log_extract_key(log, PLATFORM_LOG_FQDN_KEY2, fqdn, fqdn_size, ctx);
+    ret = log_extract_key(log, PLATFORM_LOG_FQDN_KEY2, fqdn, fqdn_size, ctx);
+    if (ret == 1 && *fqdn_size > 1) {
+        return ret;
+    }
+    flb_plg_debug(ctx->ins, "(extract_fqdn) trying tertiary key");
+    return log_extract_key(log, PLATFORM_LOG_FQDN_KEY3, fqdn, fqdn_size, ctx);
 }
 
 static inline int extract_http_code(msgpack_object *log,
@@ -812,7 +817,11 @@ static inline int extract_http_code(msgpack_object *log,
 
     ret = helper_msgpack_map_get(PLATFORM_LOG_HTTP_CODE_KEY, &log->via.map);
     if (ret == NULL) {
-        flb_plg_debug(ctx->ins, "(extract_code) key '%s' not found", PLATFORM_LOG_HTTP_CODE_KEY);
+        ret = helper_msgpack_map_get(PLATFORM_LOG_HTTP_CODE_KEY2, &log->via.map);
+    }
+    if (ret == NULL) {
+        flb_plg_debug(ctx->ins, "(extract_code) keys '%s'/'%s' not found",
+                      PLATFORM_LOG_HTTP_CODE_KEY, PLATFORM_LOG_HTTP_CODE_KEY2);
         return 0;
     }
 

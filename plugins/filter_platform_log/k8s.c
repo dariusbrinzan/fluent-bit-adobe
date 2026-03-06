@@ -195,8 +195,26 @@ int k8s_pl_list(struct k8s_conf *k8s, char **out_buf, size_t *out_bytes)
     size_t resp_size;
     char *buf;
     size_t size;
+    const char *uri;
+    char *uri_alloc = NULL;
 
-    ret = k8s_http_get(k8s, PLATFORM_LOG_K8S_LIST_API, &resp, &resp_size);
+    if (k8s->namespace != NULL && strlen(k8s->namespace) > 0) {
+        int len = strlen(PLATFORM_LOG_K8S_NS_LIST_API_FMT) + strlen(k8s->namespace) + 1;
+        uri_alloc = flb_malloc(len);
+        if (!uri_alloc) {
+            return -1;
+        }
+        snprintf(uri_alloc, len, PLATFORM_LOG_K8S_NS_LIST_API_FMT, k8s->namespace);
+        uri = uri_alloc;
+        flb_plg_info(k8s->ins, "(list) using namespace-scoped API: %s", uri);
+    } else {
+        uri = PLATFORM_LOG_K8S_LIST_API;
+    }
+
+    ret = k8s_http_get(k8s, uri, &resp, &resp_size);
+    if (uri_alloc) {
+        flb_free(uri_alloc);
+    }
     if (ret == -1) {
         return -1;
     }
