@@ -1027,77 +1027,89 @@ static inline int apply_filter(/*msgpack_packer *packer,*/
         }
     }
 
+    /*
+     * Find the log object to extract from.
+     * Envoy records nest the payload under a "log" key:
+     *   [ts, {"log": {"authority":"...", "response_code":200}, "stream":"stdout"}]
+     * RVS records have fields at top level (no nesting):
+     *   [ts, {"fqdn":"...", "status":403, "method":"GET", ...}]
+     */
+    msgpack_object *log_obj = NULL;
     for (i = 0; i < map.via.map.size; i++) {
         key = &(kv+i)->key;
         val = &(kv+i)->val;
-
         if (key_cmp(key->via.str.ptr, key->via.str.size, ctx->key) == 0) {
-            flb_plg_trace(ctx->ins, "(%s) log key found, initiating extraction", source_type_str(ctx->source));
-
-            ret = extract(val, &log_match, &log_match_size, ctx);
-            if ( ret == 1 ) {
-                flb_plg_trace(ctx->ins, "(%s) found '%.*s'", source_type_str(ctx->source), (int)log_match_size, log_match);
-
-                const char *info_val;
-                int info_val_size;
-                ret = cache_get(ctx->cache, log_match, log_match_size, &info_val, &info_val_size);
-                if ( ret == FLB_TRUE ) {
-                    flb_plg_debug(ctx->ins, "(%s) found splunk info for '%.*s'", source_type_str(ctx->source), (int)log_match_size, log_match);
-
-                    msgpack_unpacked result;
-                    size_t off = 0;
-                    msgpack_unpacked_init(&result);
-                    msgpack_unpack_next(&result, info_val, info_val_size, &off);
-
-                    /* For envoy, apply additional status code filter */
-                    /* user-provided http code filter */
-                    if (ctx->source == ENVOY) {
-                        msgpack_object *filter_obj = NULL;
-                        enum filter_type filter = default_user_filter_type();
-
-                        filter_obj = helper_msgpack_map_get("envoyHTTPCodeFilter", &result.data.via.map);
-                        if (filter_obj != NULL) {
-                            get_filter_type(filter_obj->via.str.ptr, filter_obj->via.str.size, &filter);
-                        }
-                        flb_plg_debug(ctx->ins, "(envoy) user-provided filter=%s", filter_type_str(filter));
-
-                        ret = extract_http_code(val, &http_code, ctx);
-                        flb_plg_trace(ctx->ins, "(envoy) httpcode %i (ret: %i)", http_code, ret);
-
-                        if (should_keep_log(filter, http_code)) {
-                            *emitted = re_emit(ts, map, result.data, ctx); //format?
-                        }
-                    } else {
-                        *emitted = re_emit(ts, map, result.data, ctx);
-                    }
-
-                    msgpack_unpacked_destroy(&result);
-                } else {
-                    flb_plg_trace(ctx->ins, "(%s) splunk info not found", source_type_str(ctx->source));
-                }
-
-            } else {
-                flb_plg_trace(ctx->ins, "(%s) not found", source_type_str(ctx->source));
-            }
-
-            /* For envoy, apply additional status code filter */
-            /* this time, the global http code filter */
-            if (ctx->source == ENVOY) {
-                // TODO: could avoid httpcode extraction if filter is log_all or log_nothing
-                if (http_code == -1) {
-                    ret = extract_http_code(val, &http_code, ctx);
-                    flb_plg_trace(ctx->ins, "(envoy) httpcode %i (ret: %i)", http_code, ret);
-                }
-                *keep = should_keep_log(ctx->filter, http_code);
-            } else {
-                *keep = FLB_TRUE;
-            }
-
-            flb_plg_debug(ctx->ins, "(%s) outcome total=%i, keep=%i, emitted=%i",
-                          source_type_str(ctx->source), map.via.map.size, *keep, *emitted);
+            log_obj = val;
+            flb_plg_trace(ctx->ins, "(%s) log key '%s' found, initiating extraction",
+                          source_type_str(ctx->source), ctx->key);
             break;
         }
     }
+
+    if (log_obj == NULL) {
+        log_obj = &map;
+        flb_plg_debug(ctx->ins, "(%s) key '%s' not found, using top-level map for extraction",
+                      source_type_str(ctx->source), ctx->key);
+    }
+
+    ret = extract(log_obj, &log_match, &log_match_size, ctx);
+    if ( ret == 1 ) {
+        flb_plg_trace(ctx->ins, "(%s) found '%.*s'", source_type_str(ctx->source), (int)log_match_size, log_match);
+
+        const char *info_val;
+        int info_val_size;
+        ret = cache_get(ctx->cache, log_match, log_match_size, &info_val, &info_val_size);
+        if ( ret == FLB_TRUE ) {
+            flb_plg_debug(ctx->ins, "(%s) found splunk info for '%.*s'", source_type_str(ctx->source), (int)log_match_size, log_match);
+
+            msgpack_unpacked result;
+            size_t off = 0;
+            msgpack_unpacked_init(&result);
+            msgpack_unpack_next(&result, info_val, info_val_size, &off);
+
+            /* user-provided http code filter from PlatformLog CRD */
+            if (ctx->source == ENVOY) {
+                msgpack_object *filter_obj = NULL;
+                enum filter_type filter = default_user_filter_type();
+
+                filter_obj = helper_msgpack_map_get("envoyHTTPCodeFilter", &result.data.via.map);
+                if (filter_obj != NULL) {
+                    get_filter_type(filter_obj->via.str.ptr, filter_obj->via.str.size, &filter);
+                }
+                flb_plg_debug(ctx->ins, "(envoy) user-provided filter=%s", filter_type_str(filter));
+
+                ret = extract_http_code(log_obj, &http_code, ctx);
+                flb_plg_trace(ctx->ins, "(envoy) httpcode %i (ret: %i)", http_code, ret);
+
+                if (should_keep_log(filter, http_code)) {
+                    *emitted = re_emit(ts, map, result.data, ctx);
+                }
+            } else {
+                *emitted = re_emit(ts, map, result.data, ctx);
+            }
+
+            msgpack_unpacked_destroy(&result);
+        } else {
+            flb_plg_trace(ctx->ins, "(%s) splunk info not found", source_type_str(ctx->source));
+        }
+
+    } else {
+        flb_plg_trace(ctx->ins, "(%s) not found", source_type_str(ctx->source));
+    }
+
+    /* global http code filter */
+    if (ctx->source == ENVOY) {
+        if (http_code == -1) {
+            ret = extract_http_code(log_obj, &http_code, ctx);
+            flb_plg_trace(ctx->ins, "(envoy) httpcode %i (ret: %i)", http_code, ret);
+        }
+        *keep = should_keep_log(ctx->filter, http_code);
+    } else {
+        *keep = FLB_TRUE;
+    }
+
+    flb_plg_debug(ctx->ins, "(%s) outcome total=%i, keep=%i, emitted=%i",
+                  source_type_str(ctx->source), map.via.map.size, *keep, *emitted);
 
     return 0;
 }
@@ -1338,6 +1350,11 @@ static struct flb_config_map config_map[] = {
         FLB_CONFIG_MAP_SIZE, "buffer_size", "false",
         0, FLB_TRUE, offsetof(struct k8s_conf, buffer_size),
         NULL
+    },
+    {
+        FLB_CONFIG_MAP_STR, "namespace", NULL,
+        0, FLB_TRUE, offsetof(struct k8s_conf, namespace),
+        "If set, scope PlatformLog queries to this Kubernetes namespace"
     },
 
     /* EOF */
